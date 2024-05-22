@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func SimulateFromSeed( // exists for backwards compatibility only
 ) (exportedParams Params, err error) {
 	tb.Helper()
 	mode, _, _ := getTestingMode(tb)
-	return SimulateFromSeedX(tb, logger, w, app, appStateFn, randAccFn, ops, blockedAddrs, config, cdc, addressCodec, NewLogWriter(mode))
+	return SimulateFromSeedX(tb, logger, w, app, appStateFn, randAccFn, ops, blockedAddrs, config, cdc, NewLogWriter(mode))
 }
 
 // SimulateFromSeedX tests an application by running the provided
@@ -89,7 +90,6 @@ func SimulateFromSeedX(
 	blockedAddrs map[string]bool,
 	config simulation.Config,
 	cdc codec.JSONCodec,
-	addressCodec address.Codec,
 	logWriter LogWriter,
 ) (exportedParams Params, err error) {
 	tb.Helper()
@@ -119,19 +119,9 @@ func SimulateFromSeedX(
 	config.ChainID = chainID
 
 	// remove module account address if they exist in accs
-	var tmpAccs []simulation.Account
-
-	for _, acc := range accs {
-		accAddr, err := addressCodec.BytesToString(acc.Address)
-		if err != nil {
-			return params, err
-		}
-		if !blockedAddrs[accAddr] {
-			tmpAccs = append(tmpAccs, acc)
-		}
-	}
-
-	accs = tmpAccs
+	accs = slices.DeleteFunc(accs, func(acc simulation.Account) bool {
+		return blockedAddrs[acc.AddressBech32]
+	})
 	nextValidators := validators
 
 	var (
@@ -167,7 +157,7 @@ func SimulateFromSeedX(
 		eventStats.Tally,
 		ops,
 		operationQueue,
-		timeOperationQueue,
+		&timeOperationQueue,
 		logWriter,
 		config,
 	)
@@ -188,6 +178,10 @@ func SimulateFromSeedX(
 	// set exported params to the initial state
 	if config.ExportParamsPath != "" && config.ExportParamsHeight == 0 {
 		exportedParams = params
+	}
+
+	if _, err := app.FinalizeBlock(finalizeBlockReq); err != nil {
+		return params, fmt.Errorf("block finalization failed at height %d: %w", blockHeight, err)
 	}
 
 	for blockHeight < int64(config.NumBlocks+config.InitialBlockHeight) {
@@ -218,7 +212,6 @@ func SimulateFromSeedX(
 			tb, operationQueue, blockTime, int(blockHeight), r, app, ctx, accs, logWriter,
 			eventStats.Tally, config.Lean, config.ChainID,
 		)
-
 		numQueuedTimeOpsRan, timeFutureOps := runQueuedTimeOperations(tb,
 			timeOperationQueue, int(blockHeight), blockTime,
 			r, app, ctx, accs, logWriter, eventStats.Tally,
@@ -226,7 +219,7 @@ func SimulateFromSeedX(
 		)
 
 		futureOps = append(futureOps, timeFutureOps...)
-		queueOperations(operationQueue, timeOperationQueue, futureOps)
+		queueOperations(operationQueue, &timeOperationQueue, futureOps)
 
 		// run standard operations
 		operations := blockSimulator(r, app, ctx, accs, cmtproto.Header{
@@ -236,7 +229,6 @@ func SimulateFromSeedX(
 			ChainID:         config.ChainID,
 		})
 		opCount += operations + numQueuedOpsRan + numQueuedTimeOpsRan
-
 		blockHeight++
 
 		logWriter.AddEntry(EndBlockEntry(blockTime, blockHeight))
@@ -271,7 +263,6 @@ func SimulateFromSeedX(
 			exportedParams = params
 		}
 	}
-
 	logger.Info("Simulation complete", "height", blockHeight, "block-time", blockTime, "opsCount", opCount,
 		"run-time", time.Since(startTime), "app-hash", hex.EncodeToString(app.LastCommitID().Hash))
 
@@ -296,7 +287,7 @@ type blockSimFn func(
 // parameters being passed every time, to minimize memory overhead.
 func createBlockSimulator(tb testing.TB, printProgress bool, w io.Writer, params Params,
 	event func(route, op, evResult string), ops WeightedOperations,
-	operationQueue OperationQueue, timeOperationQueue []simulation.FutureOperation,
+	operationQueue OperationQueue, timeOperationQueue *[]simulation.FutureOperation,
 	logWriter LogWriter, config simulation.Config,
 ) blockSimFn {
 	tb.Helper()
@@ -379,6 +370,10 @@ func runQueuedOperations(tb testing.TB, queueOps map[int][]simulation.Operation,
 	numOpsRan = len(queuedOp)
 	for i := 0; i < numOpsRan; i++ {
 		opMsg, futureOps, err := queuedOp[i](r, app, ctx, accounts, chainID)
+		if err != nil {
+			logWriter.PrintLogs()
+			tb.FailNow()
+		}
 		if len(futureOps) > 0 {
 			allFutureOps = append(allFutureOps, futureOps...)
 		}
@@ -386,13 +381,9 @@ func runQueuedOperations(tb testing.TB, queueOps map[int][]simulation.Operation,
 		opMsg.LogEvent(event)
 
 		if !lean || opMsg.OK {
-			logWriter.AddEntry((QueuedMsgEntry(blockTime, int64(height), opMsg)))
+			logWriter.AddEntry(QueuedMsgEntry(blockTime, int64(height), opMsg))
 		}
 
-		if err != nil {
-			logWriter.PrintLogs()
-			tb.FailNow()
-		}
 	}
 	delete(queueOps, height)
 
@@ -421,7 +412,7 @@ func runQueuedTimeOperations(tb testing.TB, queueOps []simulation.FutureOperatio
 
 		if err != nil {
 			logWriter.PrintLogs()
-			tb.FailNow()
+			tb.Fatal(err)
 		}
 
 		if len(futureOps) > 0 {
