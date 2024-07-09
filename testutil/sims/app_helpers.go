@@ -26,6 +26,7 @@ import (
 	servertypes "github.com/cosmos/cosmos-sdk/server/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	"github.com/cosmos/cosmos-sdk/testutil/mock"
+	"github.com/cosmos/cosmos-sdk/testutil/testdata/testpb"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -223,8 +224,8 @@ func GenesisStateWithValSet(
 	authGenesis := authtypes.NewGenesisState(authtypes.DefaultParams(), genAccs)
 	genesisState[authtypes.ModuleName] = codec.MustMarshalJSON(authGenesis)
 
-	validators := make([]StakingValidator, 0, len(valSet.Validators))
-	delegations := make([]StakingDelegation, 0, len(valSet.Validators))
+	validators := make([]testpb.StakingValidator, 0, len(valSet.Validators))
+	delegations := make([]testpb.StakingDelegation, 0, len(valSet.Validators))
 
 	bondAmt := sdk.DefaultPowerReduction
 
@@ -239,7 +240,7 @@ func GenesisStateWithValSet(
 			return nil, fmt.Errorf("failed to create new any: %w", err)
 		}
 
-		validator := StakingValidator{
+		validator := testpb.StakingValidator{
 			OperatorAddress:   sdk.ValAddress(val.Address).String(),
 			ConsensusPubkey:   pkAny,
 			Jailed:            false,
@@ -251,28 +252,30 @@ func GenesisStateWithValSet(
 
 		validators = append(validators, validator)
 
-		deletation := StakingDelegation{
+		delegation := testpb.StakingDelegation{
 			DelegatorAddress: genAccs[0].GetAddress().String(),
 			ValidatorAddress: sdk.ValAddress(val.Address).String(),
 			Shares:           sdkmath.LegacyOneDec(),
 		}
-		delegations = append(delegations, deletation)
+		delegations = append(delegations, delegation)
 	}
 
 	// set validators and delegations
-	stakingGenesis := StakingGenesisState{
-		Params: StakingParams{
+	stakingGenesis := &testpb.StakingGenesisState{
+		Params: testpb.StakingParams{
 			UnbondingTime:     time.Hour * 24 * 7 * 3,
 			MaxValidators:     100,
 			MaxEntries:        7,
 			HistoricalEntries: 10000,
 			BondDenom:         sdk.DefaultBondDenom,
 			MinCommissionRate: sdkmath.LegacyZeroDec(),
+			KeyRotationFee:    sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(1000)),
 		},
 		Validators:  validators,
 		Delegations: delegations,
 	}
-	genesisState[testutil.StakingModuleName], _ = json.Marshal(stakingGenesis)
+
+	genesisState[testutil.StakingModuleName] = codec.MustMarshalJSON(stakingGenesis)
 
 	totalSupply := sdk.NewCoins()
 	for _, b := range balances {

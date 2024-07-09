@@ -21,6 +21,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/testutil"
+	"github.com/cosmos/cosmos-sdk/testutil/testdata/testpb"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
@@ -128,8 +129,8 @@ func appStateFnWithExtendedCbs(
 			panic("staking genesis state is missing")
 		}
 
-		stakingState := new(StakingGenesisState)
-		if err = json.Unmarshal(stakingStateBz, stakingState); err != nil {
+		stakingState := new(testpb.StakingGenesisState)
+		if err = cdc.UnmarshalJSON(stakingStateBz, stakingState); err != nil {
 			panic(err)
 		}
 		// compute not bonded balance
@@ -138,7 +139,13 @@ func appStateFnWithExtendedCbs(
 			if val.Status != 1 { // unbonded
 				continue
 			}
-			notBondedTokens = notBondedTokens.Add(val.Tokens)
+
+			tkn, err := sdk.ParseCoinNormalized(val.GetTokens())
+			if err != nil {
+				panic(err)
+			}
+
+			notBondedTokens = notBondedTokens.Add(tkn.Amount)
 		}
 		notBondedCoins := sdk.NewCoin(stakingState.Params.BondDenom, notBondedTokens)
 		// edit bank state to make it have the not bonded pool tokens
@@ -167,7 +174,7 @@ func appStateFnWithExtendedCbs(
 		}
 
 		// change appState back
-		for name, state := range map[string]interface{}{
+		for name, state := range map[string]proto.Message{
 			testutil.StakingModuleName: stakingState,
 			testutil.BankModuleName:    bankState,
 		} {
@@ -175,14 +182,7 @@ func appStateFnWithExtendedCbs(
 				moduleStateCb(name, state)
 			}
 
-			if ps, ok := state.(proto.Message); ok {
-				rawState[name] = cdc.MustMarshalJSON(ps)
-			} else {
-				rawState[name], err = json.Marshal(state)
-				if err != nil {
-					panic(err)
-				}
-			}
+			rawState[name] = cdc.MustMarshalJSON(state)
 		}
 
 		// extend state from callback function
