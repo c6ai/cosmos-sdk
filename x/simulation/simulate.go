@@ -93,6 +93,11 @@ func SimulateFromSeedX(
 	logWriter LogWriter,
 ) (exportedParams Params, err error) {
 	tb.Helper()
+	defer func() {
+		if err != nil {
+			logWriter.PrintLogs()
+		}
+	}()
 	// in case we have to end early, don't os.Exit so that we can run cleanup code.
 	testingMode, _, b := getTestingMode(tb)
 
