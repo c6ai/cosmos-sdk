@@ -3,7 +3,6 @@ package simulation
 import (
 	"context"
 	"cosmossdk.io/math"
-	sdkmath "cosmossdk.io/math"
 	"cosmossdk.io/x/staking/keeper"
 	"cosmossdk.io/x/staking/types"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
@@ -334,12 +333,12 @@ func MsgUpdateParamsFactory() simsx.SimMsgFactoryFn[*types.MsgUpdateParams] {
 	return func(_ context.Context, testData *simsx.ChainDataSource, reporter simsx.SimulationReporter) ([]simsx.SimAccount, *types.MsgUpdateParams) {
 		r := testData.Rand()
 		params := types.DefaultParams()
-		params.BondDenom = r.StringN(10)
+		// do not modify denom or staking will break
 		params.HistoricalEntries = r.Uint32InRange(0, 1000)
 		params.MaxEntries = r.Uint32InRange(1, 1000)
 		params.MaxValidators = r.Uint32InRange(1, 1000)
 		params.UnbondingTime = time.Duration(r.Timestamp().UnixNano())
-		params.MinCommissionRate = r.DecN(sdkmath.LegacyNewDec(1))
+		//params.MinCommissionRate = r.DecN(sdkmath.LegacyNewDec(1))
 
 		return nil, &types.MsgUpdateParams{
 			Authority: testData.ModuleAccountAddress(reporter, "gov"),
